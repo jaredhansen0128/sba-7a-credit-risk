@@ -2,6 +2,7 @@
 ## Scope Decisions
 FY2010-2017. Original time window for the project was FY2000-FY2019. This has been changed to FY2010-2017 for two reasons: 
 1) The Small Business Jobs Act of 2010 permanently raised the 7(a) maximum loan size from $2M to $5M, so combining FY2000-2009 with FY2010-2019 would confound any analysis based on loan size. 
+    *Note: The act was passed on September 27th, 2010, the tail end of FY2010. FY2010's loan cap was limited to $2MM, and it was determined that only about 3% of loans in the EDA dataset were over $2MM, meaning the effect of this act was minimal on the FY2010-2017 cohort.
 2) A significant amount of loans in FY2018 and FY2019 have not had enough time to mature, as evidenced by EXEMPT loan statuses being over 20% each year. FY2020-CurrentFY is excluded for the same reason.
 
 ## Cleaning Decisions
@@ -18,7 +19,7 @@ FY2010-2017. Original time window for the project was FY2000-FY2019. This has be
 - Grocery vs specialty store prior (which would have been updated to inelastic goods vs elastic goods retailers) is removed from the project to reduce complexity.
 - All remaining priors will be tested for accuracy.
 
-## Model Decisions
+## Model Decisions (First Logit, Model v1) (03_logistic_regression_model.ipynb)
 - Logistic Regression is being used instead of XGBoost so that the coefficients can be evaluated.
 - naics_sector will be used in the model.
 - gross_approval will be a feature, but transformed to log2 due to the data being right-skewed.
@@ -41,6 +42,24 @@ FY2010-2017. Original time window for the project was FY2000-FY2019. This has be
     - naics_sector_description.
         - Ref: Construction
 - Confusion matrix is no longer in play since any threshold choice requires assumptions about the relative cost of false positives and false negatives, which the data doesn't support. AUC summarizes discrimination across all thresholds.
+
+### Refit (Second Logit, Model v2) (05_logit_refit_term.ipynb)
+- A paper identified that 'term modulo 12 encodes the label [is_default]' in an SBA dataset from Kaggle, and I confirmed the same phenomenon in my dataset.
+- Term is confirmed to be a leak; term was removed from the model. The removal of the leakage from the refitted logit resulted in the AUC dropping from 0.75 to 0.58.
+
+### Models A-C (06_new_logit.ipynb)
+Model names used: v2 = refit without term (nb 05); Model A = v2 + subprogram + is_franchise; Model B = v2 + is_franchise; Model C = Model A without revolver_status (final).
+
+- Candidate features: 
+    - subprogram (ref: FA$TRK (Small Loan Express)) 
+    - is_franchise (also referred to as franchise flag) (0/1 flag built from franchise code; ref: non-franchise) No franchise codes appeared to be representing nulls/blanks.
+    - jobs_supported
+- Single-feature AUC screen: each candidate and existing feature was fit alone as a leakage screen, an idea used in the paper that identified the term leak. No feature exceeded 0.56, so none showed signs of leakage.
+- jobs_supported is excluded. Its single-feature AUC is about 0.50, which is in line with random chance. The field is right-skewed with about 16% zeros, so it was transformed to log2(jobs + 1). A binned default-rate check showed a non-monotonic M-shaped pattern that a single linear term cannot capture. Binning was not pursued given the weak signal.
+- subprogram is kept. Programs have loan size caps, so subprogram overlaps with loan size. The loan size odds ratio is stable with and without subprogram (about 0.93 in Model B vs. 0.90 in Model A), so the overlap does not distort it. Caveat: four programs ended partway through FY2010-2017 and two began in FY2011, so subprogram odds ratios partly reflect the vintages each program was active in.
+- is_franchise is kept with a caveat. Odds ratio is 1.29 (CI 1.23-1.36) in Model A. The franchise default gap widens mostly in recent vintages, which are the most affected by censoring, so the odds ratio is likely inflated by vintage.
+- revolver_status is dropped from the final model. 95% of revolving loans fall under FA$TRK, so revolver status mainly signals whether a loan is in FA$TRK. With subprogram added, revolver's odds ratio moved from about 0.70 to about 1.0 (indicating that revolver adds no additional information once subprogram is involved), and removing it left AUC unchanged.
+- XGBoost challenger is not being pursued. Instead, I plan to build a separate model on Freddie Mac data, which includes borrower-level features that the SBA data lacks.
 
 ## Vintage Curves
 - Population: All disbursed loans approved from FY2010-2019 (loan status is PIF, CHGOFF, or EXEMPT) instead of only terminal loans. CANCLD loans and COMMIT (undisbursed) loans are excluded.
